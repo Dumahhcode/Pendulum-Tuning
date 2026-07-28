@@ -98,6 +98,7 @@ any reason, the rig stops itself within a second.
 | `diagnose_drift.py` | Splits limit-switch wander from real belt/motor slip |
 | `verify_slip.py` / `touch_test.py` / `watch_switches.py` | Hardware health gates |
 | `analysis/` | Offline log analysis scripts |
+| `hardware/pcb/` | Carrier-board fab package (gerbers, ODB++, BOM/pick-and-place) — see its README |
 | `tuner/config.py` | **All settings live here** — port, gains, trial caps, scoring weights |
 | `tuner/rig.py` | Race-proof rig client (episode-id judging, verified writes) |
 | `tuner/trial.py` | The trial state machine |
