@@ -1,0 +1,450 @@
+<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Pendulum v3 (Serial)</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;padding:14px;max-width:740px;margin:0 auto;line-height:1.5}
+h1{font-size:19px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.head-btns{display:flex;gap:6px;align-items:center}
+.head-btns button{padding:7px 12px;border:0;border-radius:6px;font-weight:700;font-size:11px;cursor:pointer;letter-spacing:1px}
+.head-btns .estop{background:#ff3838;color:#fff}
+.head-btns .reset{background:#ffb020;color:#1a1100}
+.head-btns .conn{background:#3fb6ff;color:#001}
+.head-btns .conn.connected{background:#3fd07f}
+.head-btns button:hover{filter:brightness(1.1)}
+.card{background:#161b22;border:1px solid #2a3038;border-radius:10px;padding:13px;margin-bottom:10px}
+.card h2{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:#8b949e;margin-bottom:9px;font-weight:600;font-family:monospace}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.stat{background:#0d1117;border:1px solid #2a3038;border-radius:6px;padding:7px 9px}
+.stat .l{font-size:9px;color:#8b949e;text-transform:uppercase;letter-spacing:1px;font-family:monospace}
+.stat .v{font-size:17px;font-weight:600;margin-top:1px;font-variant-numeric:tabular-nums;font-family:monospace}
+.row{display:flex;gap:8px;margin-bottom:7px;align-items:center}
+.row:last-child{margin-bottom:0}
+.row label{font-family:monospace;font-size:12px;color:#8b949e;min-width:60px}
+.row .num{font-family:monospace;font-size:13px;min-width:55px;text-align:right}
+button{background:#1c232c;color:#e6edf3;border:1px solid #2a3038;border-radius:6px;padding:8px 11px;font-size:13px;cursor:pointer;font-family:inherit}
+button:hover{background:#2a3038} button:active{background:#3a4250}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.primary{background:#3fb6ff;color:#001;border-color:#3fb6ff;font-weight:600}
+button.warn{background:#fbbf24;color:#1a1100;border-color:#fbbf24}
+.btn-row{display:flex;gap:5px;flex-wrap:wrap}
+.btn-row button{flex:1;min-width:75px}
+input[type=range]{flex:1;-webkit-appearance:none;height:5px;background:#2a3038;border-radius:3px;outline:0}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#e6edf3;cursor:pointer}
+input[type=number],select{background:#0d1117;border:1px solid #2a3038;color:#e6edf3;padding:6px 8px;border-radius:5px;font-family:monospace;font-size:13px}
+input[type=number]{width:95px} select{flex:1}
+.bad{color:#ff5d5d} .ok{color:#3fd07f} .warn{color:#fbbf24}
+canvas{width:100%;height:120px;background:#0d1117;border:1px solid #2a3038;border-radius:6px}
+.kbd{display:inline-block;background:#0d1117;border:1px solid #2a3038;border-radius:3px;padding:0 5px;font-family:monospace;font-size:11px;color:#8b949e}
+.legend{font-size:10px;color:#8b949e;font-family:monospace;margin-top:5px}
+.banner{background:#3fb6ff;color:#001;padding:8px 12px;border-radius:6px;font-size:12px;margin-bottom:10px;text-align:center;font-family:monospace;font-weight:600}
+.banner.err{background:#ff5d5d;color:#fff}
+</style></head><body>
+
+<h1>Pendulum v3
+<span class=head-btns>
+<button class=conn id=btn-conn>CONNECT</button>
+<button class=reset onclick="if(confirm('Reboot ESP32?'))sendCmd('c reset')">RESET</button>
+<button class=estop onclick="sendCmd('c estop')">E-STOP</button>
+</span>
+</h1>
+
+<div id=status-banner class=banner style="display:none"></div>
+
+<div class=card>
+<h2>Live state</h2>
+<div class=stats>
+<div class=stat><div class=l>Angle</div><div class=v id=v-angle>--</div></div>
+<div class=stat><div class=l>&omega;</div><div class=v id=v-omega>--</div></div>
+<div class=stat><div class=l>Cart mm</div><div class=v id=v-cartmm>--</div></div>
+<div class=stat><div class=l>Mode</div><div class=v id=v-mode>--</div></div>
+</div>
+<div class=stats style="margin-top:7px">
+<div class=stat style="grid-column:span 2"><div class=l>Cart speed (steps/s)</div><div class=v id=v-spd>--</div></div>
+<div class=stat style="grid-column:span 2"><div class=l>Cart speed (mm/s)</div><div class=v id=v-spdmm>--</div></div>
+</div>
+<div id=stall-bar style="margin-top:7px;height:22px;background:#0d1117;border:1px solid #2a3038;border-radius:6px;position:relative;overflow:hidden">
+<div id=stall-fill style="position:absolute;left:0;top:0;bottom:0;width:0%;background:#3fd07f;transition:width 0.1s,background 0.2s"></div>
+<div id=stall-txt style="position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:10px;color:#e6edf3;text-shadow:0 0 3px #000">idle</div>
+</div>
+<div class=legend id=stall-legend>Speed vs stall threshold. Green = safe, yellow = near limit, red = likely stalling.</div>
+<div id=viz style="position:relative;height:220px;margin-top:10px;background:linear-gradient(to bottom,#0a0d12,#0d1117);border:1px solid #2a3038;border-radius:8px;overflow:hidden">
+<div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.04)"></div>
+<div style="position:absolute;left:12px;right:12px;bottom:100px;height:3px;background:#2a3038;border-radius:2px"></div>
+<div style="position:absolute;left:50%;bottom:96px;width:1px;height:11px;background:#3a4250;transform:translateX(-50%)"></div>
+<div id=lim-L style="position:absolute;left:4px;bottom:93px;width:14px;height:18px;background:#2a3038;border-radius:3px;transition:all 0.1s"></div>
+<div id=lim-R style="position:absolute;right:4px;bottom:93px;width:14px;height:18px;background:#2a3038;border-radius:3px;transition:all 0.1s"></div>
+<div style="position:absolute;left:4px;bottom:75px;font-family:monospace;font-size:8px;color:#5a6472">LIM-L</div>
+<div style="position:absolute;right:4px;bottom:75px;font-family:monospace;font-size:8px;color:#5a6472">LIM-R</div>
+<div id=cart-group style="position:absolute;left:50%;bottom:0;width:0;height:100%;transition:left 0.08s linear">
+<div style="position:absolute;left:-10px;bottom:96px;width:20px;height:14px;background:#3fb6ff;border-radius:3px;box-shadow:0 0 10px rgba(63,182,255,0.5)"></div>
+<div id=pendulum-rot style="position:absolute;left:-2px;bottom:110px;width:4px;height:85px;transform-origin:50% 100%;transform:rotate(180deg);transition:transform 0.08s linear">
+<div id=pendulum-bar style="width:100%;height:100%;background:#fbbf24;border-radius:2px"></div>
+<div id=pendulum-tip style="position:absolute;top:-7px;left:50%;transform:translateX(-50%);width:14px;height:14px;background:#fde047;border-radius:50%;box-shadow:0 0 8px rgba(253,224,71,0.6)"></div>
+</div>
+</div>
+<div style="position:absolute;left:8px;bottom:4px;font-family:monospace;font-size:9px;color:#8b949e" id=track-min-lbl>--</div>
+<div style="position:absolute;right:8px;bottom:4px;font-family:monospace;font-size:9px;color:#8b949e" id=track-max-lbl>--</div>
+<div style="position:absolute;left:50%;top:8px;transform:translateX(-50%);font-family:monospace;font-size:9px;color:#8b949e" id=track-theta-lbl>--</div>
+</div>
+<canvas id=graph style="margin-top:9px"></canvas>
+<div class=legend>Live pendulum + cart visualization &middot; angle history below</div>
+</div>
+
+<div class=card>
+<h2>Modes</h2>
+<div class=btn-row>
+<button onclick="sendCmd('c home')" class=warn>Home</button>
+<button onclick="sendCmd('c center')">Center</button>
+<button onclick="sendCmd('c swing')">Swing up</button>
+<button onclick="sendCmd('c balance')" class=primary>Balance from hold</button>
+<button onclick="sendCmd('c idle')">Stop</button>
+</div>
+<div class=btn-row style="margin-top:6px">
+<button onclick="sendCmd('c lqr')" style="flex:1;background:#a78bfa;color:#001;border-color:#a78bfa;font-weight:700">LQR from hold</button>
+<button id=btn-uselqr onclick="sendCmd('c uselqr')" style="flex:1">Swing-up hands off to: PID</button>
+</div>
+<div class=legend>Home finds the track range. Swing up pumps energy then hands off to the selected balance controller. "from hold" buttons: hold the pendulum upright, click, then release. LQR uses all four states at once; PID uses angle only.</div>
+</div>
+
+<div class=card>
+<h2>Manual jog</h2>
+<div class=btn-row>
+<button onmousedown="sendCmd('jog -1')" onmouseup="sendCmd('jog 0')" onmouseleave="sendCmd('jog 0')" ontouchstart="sendCmd('jog -1')" ontouchend="sendCmd('jog 0')">&larr; Left</button>
+<button onmousedown="sendCmd('jog 1')" onmouseup="sendCmd('jog 0')" onmouseleave="sendCmd('jog 0')" ontouchstart="sendCmd('jog 1')" ontouchend="sendCmd('jog 0')">Right &rarr;</button>
+<button onclick="sendCmd('step -10')">-10</button>
+<button onclick="sendCmd('step 10')">+10</button>
+<button onclick="sendCmd('step -200')">-200</button>
+<button onclick="sendCmd('step 200')">+200</button>
+</div>
+<div class=legend>Hold buttons for continuous jog. Keys <span class=kbd>A</span>/<span class=kbd>D</span>, <span class=kbd>Space</span>=e-stop</div>
+</div>
+
+<div class=card>
+<h2>Move to position</h2>
+<div class=row>
+<label>Steps</label>
+<input type=number id=tgt value=0 step=100>
+<button onclick="sendCmd('move ' + document.getElementById('tgt').value)">Go</button>
+</div>
+</div>
+
+<div class=card>
+<h2>Motion settings</h2>
+<div class=row>
+<label>Speed mm/s</label>
+<input type=range id=spd min=10 max=500 value=200 step=5 oninput="onSpd(this.value)">
+<span class=num id=v-spd>150</span>
+</div>
+<div class=row>
+<label>Microstep</label>
+<select id=ms onchange="onMs(this.value)">
+<option value=200>1/1 (200)</option>
+<option value=400>1/2 (400)</option>
+<option value=800>1/4 (800)</option>
+<option value=1600>1/8 (1600)</option>
+<option value=3200 selected>1/16 (3200)</option>
+<option value=6400>1/32 (6400)</option>
+</select>
+<span class=num id=v-ms>1/16</span>
+</div>
+<div class=row>
+<label>Direction</label>
+<button onclick="sendCmd('c flipdir')" style="flex:1">Flip cart</button>
+<button onclick="sendCmd('c flipswing')" style="flex:1">Flip swing-up</button>
+</div>
+<div class=row>
+<label>Swing power</label>
+<input type=range id=supow min=1000 max=20000 step=500 oninput="onGen('supow',this.value)">
+<span class=num id=v-supow>--</span>
+</div>
+<div class=row>
+<label>Catch &omega; max</label>
+<input type=range id=catch min=50 max=800 step=25 oninput="onGen('catch',this.value)">
+<span class=num id=v-catch>--</span>
+</div>
+<div class=legend>Catch &omega; max: swing-up only hands off to balance when the pendulum is near upright AND rotating slower than this. Lower = waits for a gentler pass (more reliable catch, may take more swings). Raise if it never hands off.</div>
+<div class=row>
+<label>Max steps/s</label>
+<input type=range id=maxspd min=1000 max=20000 step=500 oninput="onGen('maxspd',this.value)">
+<span class=num id=v-maxspd>--</span>
+</div>
+<div class=row>
+<label>Stall @ steps/s</label>
+<input type=range id=stall min=1000 max=20000 step=500 oninput="onGen('stall',this.value)">
+<span class=num id=v-stall>--</span>
+</div>
+<div class=legend>Max steps/s: hard speed ceiling for all motion. Stall @: the speed where the motor stalls &mdash; the bar above turns red as speed approaches it.</div>
+</div>
+
+<div class=card>
+<h2>PID gains</h2>
+<div class=row><label>Kp</label><input type=range id=kp min=0 max=500 step=1><span class=num id=v-kp>--</span></div>
+<div class=row><label>Ki</label><input type=range id=ki min=0 max=50 step=0.1><span class=num id=v-ki>--</span></div>
+<div class=row><label>Kd</label><input type=range id=kd min=0 max=100 step=0.5><span class=num id=v-kd>--</span></div>
+<div class=row><label>Vel scale</label><input type=range id=vs min=5 max=300 step=5><span class=num id=v-vs>--</span></div>
+</div>
+
+<div class=card>
+<h2>LQR gains</h2>
+<div class=row><label>K angle</label><input type=range id=lqth min=0 max=10000 step=50 oninput="onGen('lqth',this.value)"><span class=num id=v-lqth>--</span></div>
+<div class=row><label>K &omega;</label><input type=range id=lqom min=0 max=2000 step=10 oninput="onGen('lqom',this.value)"><span class=num id=v-lqom>--</span></div>
+<div class=row><label>K cart pos</label><input type=range id=lqx min=0 max=1 step=0.01 oninput="onGen('lqx',this.value)"><span class=num id=v-lqx>--</span></div>
+<div class=row><label>K cart vel</label><input type=range id=lqxd min=0 max=10 step=0.05 oninput="onGen('lqxd',this.value)"><span class=num id=v-lqxd>--</span></div>
+<div class=legend>Computed by lqr_gains.py from the measured pendulum. K angle/K &omega; keep it upright; K cart pos/K cart vel keep the cart centered. Raise K cart pos if it drifts (it's deliberately weak by default). Re-run the script if the pendulum changes.</div>
+</div>
+
+<div class=card>
+<h2>Filter smoothing</h2>
+<div class=row><label>Angle</label><input type=range id=alpf min=0 max=0.9 step=0.05><span class=num id=v-alpf>--</span></div>
+<div class=row><label>&omega; rate</label><input type=range id=olpf min=0 max=0.9 step=0.05><span class=num id=v-olpf>--</span></div>
+<div class=row><label>Spike max&deg;</label><input type=range id=spike min=10 max=120 step=5><span class=num id=v-spike>--</span></div>
+</div>
+
+<div class=card>
+<h2>Encoder / driver</h2>
+<div class=btn-row>
+<button onclick="sendCmd('c enable')">Enable</button>
+<button onclick="sendCmd('c disable')">Disable</button>
+<button onclick="sendCmd('c zerohanging')" class=primary>Zero from hanging</button>
+<button onclick="sendCmd('c zero')">Zero from upright</button>
+<button onclick="sendCmd('c zerocart')">Zero cart</button>
+</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let port = null, reader = null, writer = null;
+let buffer = '';
+let dragging = false;
+let connected = false;
+
+function setBanner(msg, err) {
+  const b = $('status-banner');
+  if (!msg) { b.style.display = 'none'; return; }
+  b.style.display = 'block';
+  b.textContent = msg;
+  b.className = 'banner' + (err ? ' err' : '');
+}
+
+async function toggleConnect() {
+  if (connected) { await disconnect(); return; }
+  if (!('serial' in navigator)) {
+    setBanner('Web Serial API not supported. Use Chrome or Edge on desktop.', true);
+    return;
+  }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    reader = port.readable.getReader();
+    writer = port.writable.getWriter();
+    connected = true;
+    $('btn-conn').textContent = 'DISCONNECT';
+    $('btn-conn').classList.add('connected');
+    setBanner('');
+    readLoop();
+  } catch (e) {
+    setBanner('Connect failed: ' + e.message, true);
+    connected = false;
+    port = null;
+  }
+}
+
+async function disconnect() {
+  try {
+    if (reader) { await reader.cancel(); reader.releaseLock(); reader = null; }
+    if (writer) { writer.releaseLock(); writer = null; }
+    if (port) { await port.close(); port = null; }
+  } catch (e) {}
+  connected = false;
+  $('btn-conn').textContent = 'CONNECT';
+  $('btn-conn').classList.remove('connected');
+  setBanner('Disconnected. Click CONNECT to reconnect.');
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  try {
+    while (connected) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value);
+      let lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (let line of lines) {
+        line = line.trim();
+        if (line.startsWith('S{')) {
+          try { onState(JSON.parse(line.substring(1))); } catch(e) {}
+        }
+      }
+    }
+  } catch (e) {
+    setBanner('Read error: ' + e.message + ' — click CONNECT to retry.', true);
+    connected = false;
+    $('btn-conn').textContent = 'CONNECT';
+    $('btn-conn').classList.remove('connected');
+  }
+}
+
+async function sendCmd(cmd) {
+  if (!connected || !writer) {
+    setBanner('Not connected. Click CONNECT first.', true);
+    return;
+  }
+  try {
+    await writer.write(new TextEncoder().encode(cmd + '\n'));
+  } catch (e) {
+    setBanner('Send error: ' + e.message, true);
+  }
+}
+
+function onSpd(v) { $('v-spd').textContent = v; sendCmd('speed ' + v); }
+function onGen(id, v) {
+  const el = $('v-' + id);
+  if (el) el.textContent = v;
+  dragging = true;
+  clearTimeout(window['_t_' + id]);
+  window['_t_' + id] = setTimeout(() => { sendCmd('set ' + id + ' ' + v); dragging = false; }, 100);
+}
+function onMs(v) {
+  const lbl = {200:'1/1',400:'1/2',800:'1/4',1600:'1/8',3200:'1/16',6400:'1/32'};
+  $('v-ms').textContent = lbl[v] || v; sendCmd('ms ' + v);
+}
+
+['kp','ki','kd','vs','alpf','olpf','spike'].forEach(id => {
+  const el = $(id);
+  el.addEventListener('input', () => {
+    dragging = true;
+    const dec = (id=='kp'||id=='vs'||id=='spike'?0:2);
+    $('v-' + id).textContent = (+el.value).toFixed(dec);
+  });
+  el.addEventListener('change', () => { sendCmd('set ' + id + ' ' + el.value); dragging = false; });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key == 'a' || e.key == 'ArrowLeft')  sendCmd('jog -1');
+  if (e.key == 'd' || e.key == 'ArrowRight') sendCmd('jog 1');
+  if (e.key == ' ') { e.preventDefault(); sendCmd('c estop'); }
+});
+document.addEventListener('keyup', e => {
+  if (['a','d','ArrowLeft','ArrowRight'].includes(e.key)) sendCmd('jog 0');
+});
+
+const c = $('graph'), cx = c.getContext('2d');
+const hist = [];
+function drawGraph() {
+  const w = c.clientWidth, h = c.clientHeight, dpi = window.devicePixelRatio || 1;
+  c.width = w*dpi; c.height = h*dpi; cx.setTransform(dpi,0,0,dpi,0,0);
+  cx.clearRect(0,0,w,h);
+  cx.strokeStyle='#2a3038'; cx.beginPath(); cx.moveTo(0,h/2); cx.lineTo(w,h/2); cx.stroke();
+  if (hist.length < 2) return;
+  cx.strokeStyle='#3fb6ff'; cx.lineWidth=2; cx.beginPath();
+  hist.forEach((v, i) => {
+    const x = (i/(hist.length-1))*w;
+    const y = h/2 - (v/180)*(h/2);
+    if (i == 0) cx.moveTo(x,y); else cx.lineTo(x,y);
+  });
+  cx.stroke();
+}
+
+function onState(d) {
+  $('v-angle').textContent = d.theta.toFixed(1) + '°';
+  $('v-omega').textContent = d.omega.toFixed(0) + '°/s';
+  $('v-cartmm').textContent = d.cartmm.toFixed(0);
+  $('v-mode').textContent = d.mode;
+  $('v-mode').className = 'v ' + (d.mode == 'E-STOP' ? 'bad' : d.mode == 'Balance' ? 'ok' : '');
+
+  // Which controller swing-up hands off to
+  if (d.uselqr !== undefined) {
+    const b = $('btn-uselqr');
+    b.textContent = 'Swing-up hands off to: ' + (d.uselqr ? 'LQR' : 'PID');
+    b.style.background = d.uselqr ? '#a78bfa' : '#1c232c';
+    b.style.color = d.uselqr ? '#001' : '#e6edf3';
+    b.style.borderColor = d.uselqr ? '#a78bfa' : '#2a3038';
+  }
+
+  // Speed readouts
+  if (d.spd !== undefined) {
+    $('v-spd').textContent = d.spd;
+    $('v-spdmm').textContent = d.spdmm;
+    // Stall bar: speed relative to stall threshold
+    const thr = d.stall || 15000;
+    let pct = Math.min(100, (d.spd / thr) * 100);
+    const fill = $('stall-fill'), txt = $('stall-txt');
+    fill.style.width = pct + '%';
+    if (pct < 60)      { fill.style.background = '#3fd07f'; }
+    else if (pct < 85) { fill.style.background = '#fbbf24'; }
+    else               { fill.style.background = '#ff5d5d'; }
+    if (d.spd < 50)    { txt.textContent = 'idle'; }
+    else if (pct >= 85){ txt.textContent = 'STALL RISK — ' + d.spd + ' steps/s'; }
+    else               { txt.textContent = d.spd + ' steps/s'; }
+  }
+
+  if (d.homed && d.cmax > d.cmin) {
+    let pct = ((d.cart - d.cmin) / (d.cmax - d.cmin)) * 100;
+    pct = Math.max(0, Math.min(100, pct));
+    $('cart-group').style.left = pct + '%';
+    $('track-min-lbl').textContent = d.cmin + ' st';
+    $('track-max-lbl').textContent = d.cmax + ' st';
+  } else {
+    $('cart-group').style.left = '50%';
+    $('track-min-lbl').textContent = 'not homed';
+    $('track-max-lbl').textContent = '';
+  }
+
+  $('pendulum-rot').style.transform = `rotate(${d.theta}deg)`;
+  $('track-theta-lbl').textContent = d.theta.toFixed(1) + '°';
+  const absT = Math.abs(d.theta);
+  let col = '#fbbf24', tipCol = '#fde047', glow = '253,224,71';
+  if (absT < 10)      { col = '#3fd07f'; tipCol = '#86efac'; glow = '134,239,172'; }
+  else if (absT > 45) { col = '#ff5d5d'; tipCol = '#fca5a5'; glow = '252,165,165'; }
+  $('pendulum-bar').style.background = col;
+  $('pendulum-tip').style.background = tipCol;
+  $('pendulum-tip').style.boxShadow = `0 0 8px rgba(${glow},0.6)`;
+
+  if (d.limL) {
+    $('lim-L').style.background = '#ff5d5d';
+    $('lim-L').style.boxShadow = '0 0 12px rgba(255,93,93,0.8)';
+  } else {
+    $('lim-L').style.background = '#2a3038';
+    $('lim-L').style.boxShadow = 'none';
+  }
+  if (d.limR) {
+    $('lim-R').style.background = '#ff5d5d';
+    $('lim-R').style.boxShadow = '0 0 12px rgba(255,93,93,0.8)';
+  } else {
+    $('lim-R').style.background = '#2a3038';
+    $('lim-R').style.boxShadow = 'none';
+  }
+
+  if (!dragging) {
+    $('kp').value = d.kp; $('v-kp').textContent = d.kp;
+    $('ki').value = d.ki; $('v-ki').textContent = d.ki.toFixed(1);
+    $('kd').value = d.kd; $('v-kd').textContent = d.kd.toFixed(1);
+    $('vs').value = d.vs; $('v-vs').textContent = d.vs;
+    $('alpf').value = d.alpf; $('v-alpf').textContent = d.alpf.toFixed(2);
+    $('olpf').value = d.olpf; $('v-olpf').textContent = d.olpf.toFixed(2);
+    $('spike').value = d.spike; $('v-spike').textContent = d.spike;
+    if (d.maxspd !== undefined) { $('maxspd').value = d.maxspd; $('v-maxspd').textContent = d.maxspd; }
+    if (d.supow !== undefined)  { $('supow').value = d.supow; $('v-supow').textContent = d.supow; }
+    if (d.lqth !== undefined) { $('lqth').value = d.lqth; $('v-lqth').textContent = Math.round(d.lqth); }
+    if (d.lqom !== undefined) { $('lqom').value = d.lqom; $('v-lqom').textContent = Math.round(d.lqom); }
+    if (d.lqx  !== undefined) { $('lqx').value  = d.lqx;  $('v-lqx').textContent  = (+d.lqx).toFixed(2); }
+    if (d.lqxd !== undefined) { $('lqxd').value = d.lqxd; $('v-lqxd').textContent = (+d.lqxd).toFixed(2); }
+    if (d.catch !== undefined)  { $('catch').value = d.catch; $('v-catch').textContent = d.catch; }
+    if (d.stall !== undefined)  { $('stall').value = d.stall; $('v-stall').textContent = d.stall; }
+  }
+
+  hist.push(d.theta); if (hist.length > 80) hist.shift();
+  drawGraph();
+}
+
+$('btn-conn').onclick = toggleConnect;
+
+if (!('serial' in navigator)) {
+  setBanner('Web Serial API not supported. Use Chrome or Edge (desktop).', true);
+} else {
+  setBanner('Click CONNECT and select your ESP32 (usually COM3, ttyUSB0, or similar).');
+}
+</script>
+</body></html>

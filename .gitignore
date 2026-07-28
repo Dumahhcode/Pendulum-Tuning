@@ -1,0 +1,9 @@
+# Raw serial-stream logs: ~290 MB and growing, and one overnight file is
+# 185 MB — past GitHub's 100 MB hard limit, so these cannot be pushed.
+# The scientific record is kept: campaign reports (logs/*.md), measurement
+# summaries (logs/*.json), and the resumable Optuna studies (logs/*.db)
+# are all tracked.
+logs/*.jsonl
+
+__pycache__/
+*.pyc
