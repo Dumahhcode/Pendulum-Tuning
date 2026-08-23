@@ -70,14 +70,20 @@ const float OUTPUT_LIMIT   = 100.0;
 // ---------- LQR BALANCE ----------
 // Computed by lqr_gains.py from the measured physical parameters.
 // Control law (all four states at once):
-//   velSteps = -(Ktheta*theta + Komega*omega + Kx*xErr + Kxdot*xdot)
+//   velSteps = +(Ktheta*theta + Komega*omega + Kx*xErr + Kxdot*xdot)
 // theta in deg, omega in deg/s, xErr in steps from center, xdot in steps/s.
+// The leading sign is PLUS — see the long note in controlLQR(). It was a
+// minus until 2026-08-09 and that was the bug behind the "structural"
+// balance wall. Do not "restore" it without reading that note.
 //
 // Unlike PID, cart position is part of the control law rather than bolted
 // on, so the gains are mutually consistent and it self-centers without the
 // positive-feedback risk that caused the earlier runaway.
 // Regenerated 2026-07-26 for the corrected 40 steps/mm (GT2 40T) scale —
 // theta/omega gains are exactly 2x the old (20 steps/mm) values.
+// NOTE: these built-in defaults are the SUPERSEDED tau_v=0.05 set; the
+// current baseline (tau_v=0.02 measured) is 2861.82 / 526.83 / 0.0707 /
+// 2.029 and is written over serial by tuner/config.py at session start.
 float lqrKtheta = 3269.3174f;   // per degree of tilt
 float lqrKomega =  600.6101f;   // per deg/s of rotation
 float lqrKx     =    0.070711f; // per step off center
@@ -832,7 +838,30 @@ void controlLQR(float dt) {
   float xErr = (float)(fasPos() - cartCenter);   // steps from center
   float xDot = fasSpeed();                       // steps/sec
 
-  float velSteps = -( lqrKtheta * theta
+  // SIGN FIX (T3, 2026-08-09): this line used to read `velSteps = -( ... )`,
+  // which made LQR drive the cart AWAY from the lean — the opposite of PID and
+  // of the law lqr_gains.py actually solves for. The old comment justified the
+  // minus as "matching the PID's negated-output convention", but PID's minus
+  // sits in front of `err = setpoint - theta`, which ALREADY negates theta, so
+  // PID's effective theta coefficient is POSITIVE:
+  //     PID: velSteps = +velScale*(Kp*theta + Kd*omega)      -> toward the lean
+  //     LQR (old): velSteps = -(lqth*theta + ...)            -> away from it
+  // The two controllers cannot both be right. Evidence that PID was the correct
+  // one: (a) lqr_gains.py's Riccati solution is K = [-4.099, -0.755, -0.0707,
+  // -2.029] and the control law is u = -K*x, so the firmware gains (which are
+  // |K| with the sign folded in) must be ADDED, not subtracted — feeding the
+  // old law back into that same model gives an unstable pole at +17.3 rad/s;
+  // (b) PID's sign was fixed on hardware years ago, LQR shipped "untested on
+  // hardware"; (c) the swing-up pump direction (swingSign = -1, determined on
+  // the rig) independently confirms the model's theta/cart sign convention.
+  // Symptom this predicts, and which the logs show: balance survives about one
+  // free-fall time constant (tau_fall 182 ms, measured median upright 202 ms)
+  // regardless of gains — i.e. the ~200 ms "structural wall" of Campaigns B/C.
+  //
+  // Gains stay NON-NEGATIVE with this form, so the firmware clamps at
+  // handleSetPair(), the Campaign B search space, and lqr_gains.py's SIGN=-1.0
+  // magnitude convention all remain valid and unchanged.
+  float velSteps = +( lqrKtheta * theta
                     + lqrKomega * omega
                     + lqrKx     * xErr
                     + lqrKxdot  * xDot );
@@ -1234,7 +1263,7 @@ void setup() {
   Serial.setTxBufferSize(2048);
   Serial.begin(115200);
   delay(200);
-  Serial.println("\n--- Pendulum v3 boot (serial-only mode, T2: TX buffer 2048) ---");
+  Serial.println("\n--- Pendulum v3 boot (serial-only mode, T3: LQR sign fix) ---");
   Serial.println("E{\"ev\":\"boot\",\"fw\":\"1a\"}");
 
   pinMode(PUL_PIN, OUTPUT);

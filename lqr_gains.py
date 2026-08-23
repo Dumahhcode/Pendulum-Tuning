@@ -166,10 +166,25 @@ STEPS_PER_M = STEPS_PER_MM * 1000.0
 # u[m/s] = -(k_theta*th[rad] + k_omega*om[rad/s] + k_x*x[m] + k_xdot*xd[m/s])
 # want:  u[steps/s] from th[deg], om[deg/s], x[steps], xd[steps/s]
 
-# Sign convention: the firmware computes
-#     velSteps = -(Ktheta*theta + Komega*omega + Kx*x + Kxdot*xdot)
-# matching the existing PID's negated-output convention (which was fixed
-# earlier on hardware). Emit magnitudes with that sign folded in.
+# Sign convention. READ THIS BEFORE CHANGING IT — an earlier version of this
+# comment is what put a sign error into the deployed controller.
+#
+# solve_continuous_are + K = R^-1 B^T P gives the gains for  u = -K*x , and for
+# this plant every component of K comes out NEGATIVE (k_theta ~ -4.10 etc.).
+# So the stabilizing law is
+#     u = -K*x = +|k_theta|*theta + |k_omega|*omega + ...
+# i.e. the cart moves TOWARD the lean. SIGN = -1.0 below turns the negative K
+# into positive printed gains, and the firmware then ADDS them:
+#     velSteps = +(Ktheta*theta + Komega*omega + Kx*x + Kxdot*xdot)
+# Those two minus signs are the pair that must agree. Positive gains keep the
+# firmware's constrain(val, 0, ...) clamps and the optimizer search space valid.
+#
+# The mistake this replaces: the old comment said the minus in the firmware's
+# `velSteps = -( ... )` "matched the PID's negated-output convention". It does
+# not. PID's minus sits in front of `err = setpoint - theta`, which already
+# negates theta, so PID's effective theta coefficient is POSITIVE. Comparing
+# the two controllers on the SHAPE of the expression instead of on the
+# effective coefficient is what inverted LQR. Firmware fixed 2026-08-09.
 SIGN = -1.0
 
 g_theta = SIGN * k_theta * DEG2RAD * STEPS_PER_M   # per degree -> steps/s
